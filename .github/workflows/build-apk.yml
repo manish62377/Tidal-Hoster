@@ -1,3 +1,4 @@
+name: Build Tidal Hoster APK
 
 on:
   workflow_dispatch:
@@ -12,10 +13,9 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v3
+        uses: actions/setup-java@v5
         with:
-          distribution: 'temurin'
-
+          distribution: temurin
           java-version: '17'
 
       - name: Set up Node.js
@@ -23,7 +23,7 @@ jobs:
         with:
           node-version: '18'
 
-      - name: Install Node dependencies
+      - name: Install Node dependencies in nodejs-project
         working-directory: app/src/main/assets/nodejs-project
         run: npm install --omit=dev
 
