@@ -1,0 +1,2 @@
+rootProject.name = "TidalHoster"
+include ':app'
