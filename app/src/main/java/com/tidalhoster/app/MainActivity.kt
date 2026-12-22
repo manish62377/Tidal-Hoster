@@ -1,7 +1,10 @@
 package com.tidalhoster.app
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +15,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
@@ -22,8 +26,9 @@ class MainActivity : AppCompatActivity() {
 
     private val checkStatusRunnable = object : Runnable {
         override fun run() {
+            if (!isChecking) return
             checkNodeServerHealth()
-            statusHandler.postDelayed(this, 1500) // हर 1.5 सेकंड में रियल-टाइम अपडेट
+            statusHandler.postDelayed(this, 1500)
         }
     }
 
@@ -46,8 +51,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         binding.btnCopyUrl.setOnClickListener {
-            val clipboard = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            val clip = android.content.ClipData.newPlainText("URL", "http://127.0.0.1:8080")
+            val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            val clip = ClipData.newPlainText("URL", "http://127.0.0.1:8080")
             clipboard.setPrimaryClip(clip)
             Toast.makeText(this, "URL Copied!", Toast.LENGTH_SHORT).show()
         }
@@ -70,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         isChecking = true
+        statusHandler.removeCallbacks(checkStatusRunnable)
         statusHandler.post(checkStatusRunnable)
     }
 
@@ -86,7 +92,7 @@ class MainActivity : AppCompatActivity() {
         val intent = Intent(this, NodeService::class.java).apply {
             action = NodeService.ACTION_START
         }
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             startForegroundService(intent)
         } else {
             startService(intent)
@@ -95,17 +101,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkNodeServerHealth() {
         Thread {
+            var conn: HttpURLConnection? = null
             try {
                 val url = URL("http://127.0.0.1:8080/health")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 800
-                conn.readTimeout = 800
+                conn = (url.openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 800
+                    readTimeout = 800
+                }
                 val code = conn.responseCode
 
                 if (code == 200) {
-                    val reader = BufferedReader(InputStreamReader(conn.inputStream))
-                    val response = reader.readText()
-                    reader.close()
+                    val response = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
                     val json = JSONObject(response)
                     val uptimeSeconds = json.optLong("uptime", 0)
                     val pid = json.optInt("pid", 0)
@@ -122,7 +128,6 @@ class MainActivity : AppCompatActivity() {
                         binding.tvServerLiveBadge.text = "• LIVE (ONLINE)"
                         binding.tvServerLiveBadge.setBackgroundResource(R.drawable.badge_green_bg)
 
-                        // Real-time log preview
                         binding.tvLogsPreview.text = """
                             ► [Node.js] Runtime process active on arm64-v8a
                             ► [HTTP] Express server listening on http://127.0.0.1:8080
@@ -130,7 +135,6 @@ class MainActivity : AppCompatActivity() {
                         """.trimIndent()
                     }
                 }
-                conn.disconnect()
             } catch (_: Exception) {
                 runOnUiThread {
                     if (!NodeService.isRunning) {
@@ -140,6 +144,8 @@ class MainActivity : AppCompatActivity() {
                         binding.tvRuntimeStatus.setTextColor(getColor(android.R.color.holo_orange_light))
                     }
                 }
+            } finally {
+                conn?.disconnect()
             }
         }.start()
     }
@@ -158,6 +164,6 @@ class MainActivity : AppCompatActivity() {
         val h = seconds / 3600
         val m = (seconds % 3600) / 60
         val s = seconds % 60
-        return String.format("%02d:%02d:%02d", h, m, s)
+        return String.format(Locale.US, "%02d:%02d:%02d", h, m, s)
     }
 }
