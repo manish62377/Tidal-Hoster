@@ -27,6 +27,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView; private lateinit var info: TextView
     private lateinit var traffic: TextView; private lateinit var stats: List<TextView>
     private lateinit var preview: TextView; private lateinit var logs: TextView
+    private lateinit var toggle: TextView
+    private var startedAt = 0L; private var online = false
     private var last = Triple(0L, 0L, 0L); private var lastCpu = 0L
 
     private val poll = object : Runnable {
@@ -40,18 +42,22 @@ class MainActivity : AppCompatActivity() {
                 val log = runCatching { File(filesDir, "node.log").readLines().takeLast(150) }.getOrDefault(emptyList())
                 runOnUiThread { show(j, log) }
             }.start()
-            ui.postDelayed(this, 2000)
+            ui.postDelayed(this, if (starting()) 500 else 2000)
         }
     }
 
+    private val light by lazy { prefs.getBoolean("light", false) }
+    private var restarting = false; private var tab = 0
+    private lateinit var spinner: android.animation.ObjectAnimator
+    private val repo = "https://github.com/manish62377/Tidal-Hoster"
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun text(s: String, size: Float = 13f, color: Int = GREY, bold: Boolean = false) = TextView(this).apply {
-        text = s; textSize = size; setTextColor(color); if (bold) setTypeface(typeface, Typeface.BOLD)
+        text = s; textSize = size; setTextColor(if (light && color == Color.WHITE) Color.parseColor("#0F172A") else if (light && color == CYAN) Color.parseColor("#0E7490") else color); if (bold) setTypeface(typeface, Typeface.BOLD)
         setPadding(0, dp(2), 0, dp(2))
     }
     private fun column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     private fun box(fill: String, stroke: Int) = GradientDrawable().apply {
-        setColor(Color.parseColor(fill)); cornerRadius = dp(12).toFloat(); setStroke(dp(1), stroke)
+        setColor(Color.parseColor(if (!light) fill else when (fill) { "#1B2638" -> "#FFFFFF"; "#263449" -> "#E2E8F0"; else -> fill })); cornerRadius = dp(12).toFloat(); setStroke(dp(1), stroke)
     }
     private fun card(glow: Boolean, vararg v: View) = column().apply {
         background = box("#1B2638", if (glow) CYAN else Color.parseColor("#334155"))
@@ -67,7 +73,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(8), dp(14), dp(8), dp(14)); setOnClickListener { click() }
         }
     private fun autoStart() = SwitchCompat(this).apply {
-        text = "Auto-Start on App Launch"; setTextColor(Color.WHITE)
+        text = "Auto-Start on App Launch"; setTextColor(if (light) Color.BLACK else Color.WHITE)
         isChecked = prefs.getBoolean("auto", true)
         setOnCheckedChangeListener { _, on -> prefs.edit().putBoolean("auto", on).apply() }
     }
@@ -75,6 +81,28 @@ class MainActivity : AppCompatActivity() {
     private fun server(action: String) {
         val i = Intent(this, NodeService::class.java).setAction(action)
         if (action == "STOP") startService(i) else ContextCompat.startForegroundService(this, i)
+    }
+    private fun starting() = startedAt > 0 && SystemClock.elapsedRealtime() - startedAt < 60000
+    private fun start() { restarting = false; startedAt = SystemClock.elapsedRealtime(); server("START"); render() }
+    private fun stop() { restarting = false; startedAt = 0; online = false; server("STOP"); render() }
+    private fun render() {
+        val busy = restarting || (!online && starting())
+        toggle.setTextColor(Color.WHITE)
+        if (busy && !spinner.isStarted) spinner.start() else if (!busy && spinner.isStarted) { spinner.cancel(); spinner.target.let { (it as View).rotation = 0f } }
+        toggle.text = if (busy) "◌ STARTING…" else if (online) "■ STOP SERVER" else "▶ START SERVER"
+        toggle.background = box(if (busy) "#D97706" else if (online) "#FF2D55" else "#16A34A", Color.parseColor("#475569"))
+        badge.text = if (online) "● LIVE (ONLINE)" else if (busy) "● STARTING" else "● OFFLINE"
+        status.text = if (online) "STATUS: RUNNING (HEALTHY)" else if (busy) "STATUS: STARTING..." else "STATUS: STOPPED"
+        val c = if (online) GREEN else if (busy) Color.YELLOW else RED
+        badge.setTextColor(c); status.setTextColor(c)
+    }
+    private fun open(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+    private fun iconButton(label: String, alias: String) = button(label, "#263449") {
+        listOf("IconCyan", "IconViolet", "IconGreen", "IconWhite").sortedBy { it != alias }.forEach {
+            packageManager.setComponentEnabledSetting(ComponentName(packageName, "$packageName.$it"),
+                if (it == alias) 1 else 2, android.content.pm.PackageManager.DONT_KILL_APP)
+        }
+        Toast.makeText(this, "App icon changed. It may take a few seconds to update.", Toast.LENGTH_LONG).show()
     }
     private fun copyText(s: String) {
         (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("t", s))
@@ -101,6 +129,19 @@ class MainActivity : AppCompatActivity() {
         logs = text("", 11f).apply { typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
         val tiles = listOf("PORT", "CLIENTS", "CPU", "RAM").mapIndexed { i, n -> card(false, text(n, 13f, Color.WHITE, true), stats[i]) }
 
+        val icon = text("⟳", 18f, Color.WHITE, true)
+        spinner = android.animation.ObjectAnimator.ofFloat(icon, "rotation", 0f, 360f).apply {
+            duration = 800; repeatCount = -1; interpolator = android.view.animation.LinearInterpolator()
+        }
+        val restart = LinearLayout(this).apply {
+            gravity = Gravity.CENTER; background = box("#263449", Color.parseColor("#475569"))
+            minimumHeight = dp(48); addView(icon); addView(text("  RESTART", 13f, Color.WHITE, true))
+            setOnClickListener {
+                stop(); restarting = true; render()
+                ui.postDelayed({ if (restarting) start() }, 1200)
+            }
+        }
+        toggle = button("▶ START SERVER", "#16A34A") { if (online || starting()) stop() else start() }
         val dash = listOf(
             card(true, text("NODE.JS RUNTIME STATUS", 15f, Color.WHITE, true), status, info),
             card(true, text("LOCAL SERVER", 15f, Color.WHITE, true),
@@ -108,8 +149,8 @@ class MainActivity : AppCompatActivity() {
                 row(button("OPEN IN BROWSER", "#5CE6F5", Color.BLACK) {
                     runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SERVER))) }
                 }, button("COPY URL", "#263449") { copyText(SERVER) }),
-                row(button("■ STOP SERVER", "#FF2D55") { server("STOP") },
-                    button("⟳ RESTART", "#263449") { server("STOP"); ui.postDelayed({ server("START") }, 1200) }),
+                row(toggle,
+                    restart),
                 autoStart()),
             card(false, text("SERVER TRAFFIC", 13f, Color.WHITE, true), traffic),
             row(tiles[0], tiles[1]), row(tiles[2], tiles[3]),
@@ -117,13 +158,26 @@ class MainActivity : AppCompatActivity() {
         val pages = listOf(dash,
             listOf(row(button("COPY LOGS", "#263449") { copyText(logs.text.toString()) },
                 button("CLEAR", "#263449") { File(filesDir, "node.log").writeText("") }), card(false, logs)),
-            listOf(card(false, autoStart()), button("START SERVER", "#263449") { server("START") },
-                button("BATTERY SETTINGS (background के लिए)", "#263449") {
-                    startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            listOf(card(false, text("GENERAL", 13f, Color.WHITE, true), autoStart()),
+                card(false, text("THEME", 13f, Color.WHITE, true), button(if (light) "🌙 Dark theme" else "☀ White theme", "#263449") {
+                    prefs.edit().putBoolean("light", !light).apply(); recreate()
                 }),
-            listOf(card(false, text("Tidal Hoster", 18f, Color.WHITE, true),
+                card(false, text("APP ICON", 13f, Color.WHITE, true),
+                    row(iconButton("Cyan", "IconCyan"), iconButton("Violet", "IconViolet")),
+                    row(iconButton("Green", "IconGreen"), iconButton("White", "IconWhite"))),
+                card(false, text("BACKGROUND", 13f, Color.WHITE, true), text("Allow background activity so the server keeps running."), button("Battery settings", "#263449") {
+                    startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                })),
+            listOf(card(true, text("Tidal Hoster", 22f, Color.WHITE, true),
                 text("Version " + packageManager.getPackageInfo(packageName, 0).versionName),
-                text("Local Node.js server: $SERVER")))
+                text("A local Node.js music server that runs on your phone.\n$SERVER", 14f),
+                text("Developed by Mannu", 16f, CYAN, true)),
+                card(false, *listOfNotNull(
+                    resources.getIdentifier("ic_github", "drawable", packageName).takeIf { it != 0 }?.let { id ->
+                        ImageView(this).apply { setImageResource(id); adjustViewBounds = true; maxHeight = dp(56); setOnClickListener { open(repo) } }
+                    },
+                    text("Source code and documentation", 13f, Color.WHITE, true),
+                    button("View on GitHub ↗", "#263449") { open(repo) }).toTypedArray()))
         ).map { views -> ScrollView(this).apply {
             addView(column().apply { setPadding(dp(14), dp(12), dp(14), dp(12)); views.forEach { addView(it) } })
         } }
@@ -131,26 +185,32 @@ class MainActivity : AppCompatActivity() {
         val body = FrameLayout(this).apply { pages.forEach { addView(it) } }
         val tabs = mutableListOf<TextView>()
         fun select(n: Int) = pages.indices.forEach {
+            tab = n; prefs.edit().putInt("tab", n).apply()
             pages[it].visibility = if (it == n) View.VISIBLE else View.GONE
             tabs[it].setTextColor(if (it == n) CYAN else GREY)
         }
         listOf("▦\nDashboard", "›_\nLogs", "⚙\nSettings", "ⓘ\nAbout").forEachIndexed { i, n ->
             tabs.add(text(n, 12f).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, dp(10)); setOnClickListener { select(i) } })
         }
-        select(0)
+        select(prefs.getInt("tab", 0))
+        window.statusBarColor = Color.parseColor(if (light) "#F1F5F9" else "#121B2B")
+        window.decorView.systemUiVisibility = if (light) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
         setContentView(column().apply {
-            setBackgroundColor(Color.parseColor("#121B2B")); fitsSystemWindows = true
+            setBackgroundColor(Color.parseColor(if (light) "#F1F5F9" else "#121B2B")); fitsSystemWindows = true
             addView(header); addView(body, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(row(*tabs.toTypedArray()))
         })
-        if (b == null && prefs.getBoolean("auto", true)) server("START")
+        if (b == null && prefs.getBoolean("auto", true)) start() else render()
     }
 
-    private fun show(j: JSONObject?, log: List<String>) {
-        logs.text = log.joinToString("\n"); preview.text = log.takeLast(4).joinToString("\n")
-        val on = j != null
-        badge.text = if (on) "● LIVE (ONLINE)" else "● OFFLINE"; badge.setTextColor(if (on) GREEN else RED)
-        status.text = if (on) "STATUS: RUNNING (HEALTHY)" else "STATUS: STOPPED"; status.setTextColor(if (on) GREEN else RED)
+    private fun show(data: JSONObject?, log: List<String>) {
+        val j = if (restarting) null else data
+        val all = log.joinToString("\n")
+        if (tab == 1 && logs.text.toString() != all) logs.text = all
+        preview.text = log.takeLast(4).joinToString("\n")
+        if (j != null) { online = true; startedAt = 0 }
+        else { online = false; if (log.any { "CRASH" in it || "START FAILED" in it }) startedAt = 0 }
+        render()
         if (j == null) {
             info.text = "PID: --\nUptime: 00:00:00"; last = Triple(0L, 0L, 0L); lastCpu = 0
             stats.forEach { it.text = "--" }; return
