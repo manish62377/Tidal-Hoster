@@ -23,7 +23,11 @@ public class NodeService extends Service {
         if (ACTION_STOP.equals(action)) {
             LogManager.add("INFO", "Stop requested by user");
             isRunning = false;
-            stopForeground(true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE);
+            } else {
+                stopForeground(true);
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -31,7 +35,7 @@ public class NodeService extends Service {
         startForegroundNotification();
         if (!isRunning) {
             isRunning = true;
-            LogManager.add("SUCCESS", "ServerService started on http://127.0.0.1:" + SERVER_PORT);
+            LogManager.add("SUCCESS", "NodeService started on http://127.0.0.1:" + SERVER_PORT);
         }
         return START_STICKY;
     }
@@ -45,7 +49,7 @@ public class NodeService extends Service {
             nm.createNotificationChannel(channel);
         }
 
-        Intent stopIntent = new Intent(this, ServerService.class);
+        Intent stopIntent = new Intent(this, NodeService.class);
         stopIntent.setAction(ACTION_STOP);
         PendingIntent stopPending = PendingIntent.getService(
                 this, 0, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
@@ -65,7 +69,7 @@ public class NodeService extends Service {
     @Override
     public void onDestroy() {
         isRunning = false;
-        LogManager.add("INFO", "ServerService destroyed");
+        LogManager.add("INFO", "NodeService destroyed");
         super.onDestroy();
     }
 
