@@ -25,12 +25,12 @@ public class MainActivity extends AppCompatActivity {
         toggleBtn = new Button(this);
 
         toggleBtn.setOnClickListener(v -> {
-            Intent intent = new Intent(this, ServerService.class);
-            if (ServerService.isRunning) {
-                intent.setAction(ServerService.ACTION_STOP);
-                startService(intent);
+            Intent intent = new Intent(this, NodeService.class);
+            if (NodeService.isRunning) {
+                intent.setAction(NodeService.ACTION_STOP);
+                ContextCompat.startForegroundService(this, intent);
             } else {
-                intent.setAction(ServerService.ACTION_START);
+                intent.setAction(NodeService.ACTION_START);
                 ContextCompat.startForegroundService(this, intent);
             }
             updateUi();
@@ -42,9 +42,15 @@ public class MainActivity extends AppCompatActivity {
         updateUi();
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updateUi();
+    }
+
     private void updateUi() {
-        if (ServerService.isRunning) {
-            statusText.setText("Server LIVE — http://127.0.0.1:" + ServerService.SERVER_PORT);
+        if (NodeService.isRunning) {
+            statusText.setText("Server LIVE — http://127.0.0.1:" + NodeService.SERVER_PORT);
             toggleBtn.setText("Stop Server");
         } else {
             statusText.setText("Server OFF");
