@@ -10,7 +10,7 @@ import android.os.Build;
 import android.os.IBinder;
 import androidx.core.app.NotificationCompat;
 
-public class ServerService extends Service {
+public class NodeService extends Service {
     public static final String ACTION_START = "com.tidalhoster.START";
     public static final String ACTION_STOP = "com.tidalhoster.STOP";
     public static final String CHANNEL_ID = "tidal_hoster_channel";
