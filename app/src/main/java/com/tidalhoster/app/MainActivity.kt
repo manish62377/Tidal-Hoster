@@ -134,7 +134,7 @@ class MainActivity : AppCompatActivity() {
                 conn.disconnect()
             } catch (e: Exception) {
                 runOnUiThread {
-                    if (NodeService.currentStatus == "STOPPED") {
+                    if (NodeService.isRunning == "STOPPED") {
                         updateUIStoppedState()
                     } else {
                         binding.tvRuntimeStatus.text = "STATUS: STARTING..."
