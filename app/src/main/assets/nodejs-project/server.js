@@ -1409,6 +1409,7 @@ app.get('/', (req, res) => {
 });
 
 app.get('/status', (req, res) => res.json(statusPayload()));
+app.get('/health', (req, res) => res.json({ pid: process.pid, uptime: Math.round(process.uptime()), rss: process.memoryUsage().rss, heap: process.memoryUsage().heapUsed, node: process.version, ...global.__net?.() }));
 app.get('/ping', (req, res) => res.send('ok'));
 
 function debugData() {
