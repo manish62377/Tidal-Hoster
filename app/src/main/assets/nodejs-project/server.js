@@ -1104,10 +1104,10 @@ function httpError(status, publicMessage, extra = {}) {
 }
 
 const MANIFEST_TIMEOUT_MS = 9000;
-const QUALITY_GRACE_MS = Number(process.env.QUALITY_GRACE_MS || 2500);
+const QUALITY_GRACE_MS = Number(process.env.QUALITY_GRACE_MS || 600);
 const QUALITY_ORDER = ['LOSSLESS', 'HI_RES_LOSSLESS', 'HI_RES'];
 
-const qualityHealth = { LOSSLESS: [], HI_RES_LOSSLESS: [], HI_RES: [] };
+const qualityHealth = { HIGH: [], LOSSLESS: [], HI_RES_LOSSLESS: [], HI_RES: [] };
 function noteQuality(q, ok) {
   const a = qualityHealth[q];
   a.push({ ok, at: Date.now() });
@@ -1230,7 +1230,7 @@ function raceQualities(qs, tidalId, rawId, debugLog, prio = 'play') {
   });
 }
 
-async function fetchManifestSmart(tidalId, rawId, debugLog, prio = 'play') {
+async function fetchLossless(tidalId, rawId, debugLog, prio = 'play') {
   const healthy = QUALITY_ORDER.filter((q) => !qualityLooksBroken(q));
   const broken = QUALITY_ORDER.filter((q) => qualityLooksBroken(q));
   const order = [...healthy, ...broken];
@@ -1240,6 +1240,23 @@ async function fetchManifestSmart(tidalId, rawId, debugLog, prio = 'play') {
     r = await raceQualities([order[i]], tidalId, rawId, debugLog, prio);
   }
   return r;
+}
+
+function qualityMode() {
+  try { return JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'quality.json'), 'utf8')); }
+  catch { return { aac: false, lossless: true }; }
+}
+
+async function fetchManifestSmart(tidalId, rawId, debugLog, prio = 'play') {
+  const { aac, lossless } = qualityMode();
+  if (!aac) return fetchLossless(tidalId, rawId, debugLog, prio);
+  const high = () => raceQualities(['HIGH'], tidalId, rawId, debugLog, prio);
+  const full = () => fetchLossless(tidalId, rawId, debugLog, prio);
+  if (!lossless) return (await high()) || full();
+  // Both on: 320 kbps is the smaller download, so it wins unless it fails or takes over 3s
+  const h = high(), f = full();
+  const late = new Promise((resolve) => setTimeout(resolve, 3000)).then(() => f);
+  return (await Promise.race([h, late])) || (await h) || f;
 }
 
 async function buildTrack(rawId, durationSecQuery, titleQuery, artistQuery, debugLog, origin = 'play') {
