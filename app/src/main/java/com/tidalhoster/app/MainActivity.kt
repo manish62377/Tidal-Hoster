@@ -96,6 +96,17 @@ class MainActivity : AppCompatActivity() {
         val c = if (online) GREEN else if (busy) Color.YELLOW else RED
         badge.setTextColor(c); status.setTextColor(c)
     }
+    private fun qualitySwitch(label: String, key: String, def: Boolean) = SwitchCompat(this).apply {
+        text = label; setTextColor(if (light) Color.BLACK else Color.WHITE)
+        isChecked = prefs.getBoolean(key, def); setPadding(0, dp(6), 0, dp(6))
+        setOnCheckedChangeListener { _, on ->
+            prefs.edit().putBoolean(key, on).apply()
+            saveQuality()
+            if (online || starting()) { stop(); restarting = true; render(); ui.postDelayed({ if (restarting) start() }, 1200) }
+        }
+    }
+    private fun saveQuality() = File(filesDir, "quality.json").writeText(
+        """{"aac":${prefs.getBoolean("aac", false)},"lossless":${prefs.getBoolean("lossless", true)}}""")
     private fun open(url: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
     private fun iconButton(label: String, alias: String) = button(label, "#263449") {
         listOf("IconCyan", "IconViolet", "IconGreen", "IconWhite").sortedBy { it != alias }.forEach {
@@ -111,6 +122,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
+        saveQuality()
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf("android.permission.POST_NOTIFICATIONS"), 1)
         val title = text("TIDAL\nHOSTER", 20f, Color.WHITE, true).apply {
             paint.shader = LinearGradient(0f, 0f, dp(100).toFloat(), 0f, CYAN, Color.parseColor("#B06CF5"), Shader.TileMode.CLAMP)
@@ -152,6 +164,10 @@ class MainActivity : AppCompatActivity() {
                 row(toggle,
                     restart),
                 autoStart()),
+            card(false, text("AUDIO QUALITY", 13f, Color.WHITE, true),
+                    qualitySwitch("320 kbps (faster)", "aac", false),
+                    qualitySwitch("Lossless", "lossless", true),
+                    text("Both on: 320 kbps first, Lossless as backup. Both off: Lossless. The server restarts after a change.")),
             card(false, text("SERVER TRAFFIC", 13f, Color.WHITE, true), traffic),
             row(tiles[0], tiles[1]), row(tiles[2], tiles[3]),
             card(false, text("REAL-TIME NODE.JS LOGS", 13f, Color.WHITE, true), preview))
