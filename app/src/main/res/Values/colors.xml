@@ -1,1 +1,6 @@
-<resources><color name="icon_bg">#16223A</color></resources>
+<resources>
+<color name="icon_bg">#16223A</color>
+<item name="icon_violet" type="mipmap">@mipmap/ic_launcher</item>
+<item name="icon_green" type="mipmap">@mipmap/ic_launcher</item>
+<item name="icon_white" type="mipmap">@mipmap/ic_launcher</item>
+</resources>
