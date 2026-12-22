@@ -8,6 +8,7 @@
 
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="Tidal Hoster"
         android:supportsRtl="true"
         android:theme="@style/Theme.Material3.Dark.NoActionBar"
@@ -23,7 +24,8 @@
         </activity>
 
         <service
-            android:name=".ServerService"
+            android:name=".NodeService"
+            android:process=":node"
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
