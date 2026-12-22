@@ -5,7 +5,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.tidalhoster.app.databinding.ActivityMainBinding
@@ -38,7 +37,7 @@ class MainActivity : AppCompatActivity() {
 
         // 2. UI Click Listeners
         binding.btnOpenBrowser.setOnClickListener {
-            if (NodeService.isRunning == isRunning) {
+            if (NodeService.isRunning) {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:8080"))
                 startActivity(intent)
             } else {
@@ -83,7 +82,7 @@ class MainActivity : AppCompatActivity() {
     private fun forceStartNodeService() {
         binding.tvRuntimeStatus.text = "STATUS: STARTING..."
         binding.tvRuntimeStatus.setTextColor(getColor(android.R.color.holo_orange_light))
-        
+
         val intent = Intent(this, NodeService::class.java).apply {
             action = NodeService.ACTION_START
         }
@@ -102,7 +101,7 @@ class MainActivity : AppCompatActivity() {
                 conn.connectTimeout = 800
                 conn.readTimeout = 800
                 val code = conn.responseCode
-                
+
                 if (code == 200) {
                     val reader = BufferedReader(InputStreamReader(conn.inputStream))
                     val response = reader.readText()
@@ -119,10 +118,10 @@ class MainActivity : AppCompatActivity() {
                         binding.tvUptime.text = "Uptime: ${formatUptime(uptimeSeconds)}"
                         binding.tvMemory.text = "Memory Heap: $memory MB"
                         binding.tvHealthCheck.text = "Health Check: 200 OK (every 1.5s)"
-                        
+
                         binding.tvServerLiveBadge.text = "• LIVE (ONLINE)"
                         binding.tvServerLiveBadge.setBackgroundResource(R.drawable.badge_green_bg)
-                        
+
                         // Real-time log preview
                         binding.tvLogsPreview.text = """
                             ► [Node.js] Runtime process active on arm64-v8a
@@ -132,9 +131,9 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 conn.disconnect()
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 runOnUiThread {
-                    if (NodeService.isRunning == false) {
+                    if (!NodeService.isRunning) {
                         updateUIStoppedState()
                     } else {
                         binding.tvRuntimeStatus.text = "STATUS: STARTING..."
