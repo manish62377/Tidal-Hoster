@@ -38,7 +38,7 @@ class MainActivity : AppCompatActivity() {
 
         // 2. UI Click Listeners
         binding.btnOpenBrowser.setOnClickListener {
-            if (NodeService.currentStatus == isRUNNING) {
+            if (NodeService.isRunning == isRUNNING) {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("http://127.0.0.1:8080"))
                 startActivity(intent)
             } else {
