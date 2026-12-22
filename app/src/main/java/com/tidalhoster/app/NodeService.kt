@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.*
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.util.zip.ZipFile
 
 class NodeService : Service() {
     private external fun startNode(script: String)
@@ -23,8 +24,23 @@ class NodeService : Service() {
             Thread(null, {
                 try {
                     val dir = File(filesDir, "nodejs-project")
-                    dir.deleteRecursively()
-                    copy("nodejs-project", dir)
+                    val mark = File(filesDir, "installed")
+                    val stamp = packageManager.getPackageInfo(packageName, 0).lastUpdateTime.toString()
+                    if (!mark.exists() || mark.readText() != stamp) {
+                        File(filesDir, "node.log").writeText("Preparing server files...\n")
+                        dir.deleteRecursively()
+                        ZipFile(applicationInfo.sourceDir).use { zip ->
+                            zip.entries().asSequence()
+                                .filter { !it.isDirectory && it.name.startsWith("assets/nodejs-project/") }
+                                .forEach { e ->
+                                    val out = File(filesDir, e.name.removePrefix("assets/"))
+                                    out.parentFile?.mkdirs()
+                                    zip.getInputStream(e).use { i -> out.outputStream().use { i.copyTo(it) } }
+                                }
+                        }
+                        mark.writeText(stamp)
+                    }
+                    File(filesDir, "node.log").appendText("Loading Node.js runtime...\n")
                     System.loadLibrary("node"); System.loadLibrary("bridge")
                     startNode(File(dir, "main.js").path)
                 } catch (e: Throwable) {
@@ -36,13 +52,6 @@ class NodeService : Service() {
         return START_STICKY
     }
 
-    private fun copy(src: String, dst: File) {
-        val list = assets.list(src)!!
-        if (list.isEmpty()) assets.open(src).use { a -> dst.outputStream().use { a.copyTo(it) } }
-        else { dst.mkdirs(); list.forEach { copy("$src/$it", File(dst, it)) } }
-    }
-
-    // Node एक process में एक ही बार start होता है, इसलिए :node process बंद करते हैं
     private fun quit() {
         stopForeground(STOP_FOREGROUND_REMOVE); stopSelf()
         Handler(Looper.getMainLooper()).postDelayed({ Process.killProcess(Process.myPid()) }, 300)
