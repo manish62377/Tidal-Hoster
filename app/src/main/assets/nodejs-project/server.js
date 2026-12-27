@@ -30,9 +30,9 @@ app.use(express.json());
 const BITCHORD_MANIFEST = {
   id: 'dev.akira.bitchord-hires',
   name: 'ArchiveTune & Tidal Hi-Res',
-  version: '1.0.0',
+  version: '1.1.0',
   resources: ['search', 'stream'],
-  checkValidLossless: 1,
+  checkValidLossless: 0,
   allowDownloads: 1,
   settings: [
     {
@@ -389,15 +389,21 @@ async function searchYouTubeMetadata(query, limit = 25) {
         const list = cleanTracks.slice(0, limit).map((t) => {
           const cleanT = cleanTitle(t.trackName) || t.trackName;
           const artists = splitArtists(t.artistName);
+          const durationSec = Math.round(Number(t.trackTimeMillis || 0) / 1000);
+          const artworkUrl = (t.artworkUrl100 || '').replace('100x100', '600x600') || undefined;
           const meta = {
             id: `it_${t.trackId}`,
             itunesId: t.trackId,
             title: cleanT,
+            artist: artists.join(', '),
             artists,
             album: t.collectionName || undefined,
+            duration: durationSec,
             durationMs: Number(t.trackTimeMillis || 0),
-            durationSec: Math.round(Number(t.trackTimeMillis || 0) / 1000),
-            artworkUrl: (t.artworkUrl100 || '').replace('100x100', '600x600') || undefined,
+            durationSec,
+            artworkURL: artworkUrl,
+            albumArtworkURL: artworkUrl,
+            artworkUrl,
             audioQuality: 'LOSSLESS',
             format: 'FLAC',
             mimeType: 'audio/flac',
@@ -431,15 +437,21 @@ async function searchYouTubeMetadata(query, limit = 25) {
         ? splitArtists(query)
         : artists;
 
+      const durationSec = v.seconds || 0;
+      const artworkUrl = v.thumbnail || v.image || undefined;
       const meta = {
         id: `yt_${v.videoId}`,
         ytId: v.videoId,
         title,
+        artist: finalArtists.join(', '),
         artists: finalArtists,
         album: undefined,
-        durationMs: Math.round((v.seconds || 0) * 1000),
-        durationSec: v.seconds || 0,
-        artworkUrl: v.thumbnail || v.image || undefined,
+        duration: durationSec,
+        durationMs: Math.round(durationSec * 1000),
+        durationSec,
+        artworkURL: artworkUrl,
+        albumArtworkURL: artworkUrl,
+        artworkUrl,
         audioQuality: 'LOSSLESS',
         format: 'FLAC',
         mimeType: 'audio/flac',
@@ -961,15 +973,16 @@ async function remuxFileToSeekableAudio(inPath, codec, stamp) {
     throw new Error('empty ffmpeg output');
   } catch (_) {
     await Promise.all([outFor('flac'), outFor('m4a')].map((f) => fs.promises.unlink(f).catch(() => {})));
-    const ext = flac ? 'flac' : 'm4a';
-    const raw = path.join(CACHE_DIR, `${stamp}_raw.${ext}`);
+    // Raw concatenated DASH segments are always fragmented MP4 (ftyp/moov/moof/mdat),
+    // even when carrying FLAC audio. Serving them as .flac / audio/flac breaks ExoPlayer/Media3.
+    const raw = path.join(CACHE_DIR, `${stamp}_raw.m4a`);
     await fs.promises.rename(inPath, raw);
     return {
       filePath: raw,
       size: await sizeOf(raw),
-      format: flac ? 'FLAC' : 'M4A',
-      mimeType: flac ? 'audio/flac' : 'audio/mp4',
-      ext
+      format: flac ? 'FLAC-MP4' : 'M4A',
+      mimeType: 'audio/mp4',
+      ext: 'm4a'
     };
   }
 }
@@ -1176,15 +1189,21 @@ async function fetchManifestForQuality(q, tidalId, rawId, debugLog, prio = 'play
     evt(`[${rawId}]   mpd ${q}: HTTP ${mpdRes.status} in ${Math.round(performance.now() - tMpd)}ms`);
     if (!mpdRes.ok) return null;
 
-    const dashInfo = parseDashMpd(await mpdRes.text());
+    const mpdXml = await mpdRes.text();
+    if (/<(?:[A-Za-z0-9_-]+:)?ContentProtection\b/i.test(mpdXml)) {
+      evt(`[${rawId}]   ${q} skipped: DRM ContentProtection present`);
+      return null;
+    }
+    const dashInfo = parseDashMpd(mpdXml);
     if (dashInfo && dashInfo.segmentUrls.length > 0) {
       noteQuality(q, true);
       evt(`[${rawId}]   ${q} OK (${dashInfo.segmentUrls.length} segments)`);
       return {
-        streamInfo: dashInfo,
+        streamInfo: { ...dashInfo, mpdUri },
         meta: {
           audioQuality: q,
-          codec: dashInfo.codec || (Array.isArray(formats) ? formats[0] : '')
+          codec: dashInfo.codec || (Array.isArray(formats) ? formats[0] : ''),
+          mpdUri
         }
       };
     }
@@ -1566,11 +1585,11 @@ app.get('/debug', (req, res) => {
 app.get('/search', async (req, res) => {
   const q = String(req.query.q || '').trim();
   const debug = req.query.debug === '1';
-  const isBitChordFormat = req.query.format === 'bitchord';
+  const wantsArray = req.query.format === 'array';
 
   if (!q) {
     if (debug) return res.json({ error: 'Query missing' });
-    return res.json(isBitChordFormat ? { tracks: [] } : []);
+    return res.json(wantsArray ? [] : { tracks: [] });
   }
 
   try {
@@ -1580,14 +1599,15 @@ app.get('/search', async (req, res) => {
     if (debug) {
       return res.json({ source: list[0]?.source || 'none', count: list.length, sample: list[0] });
     }
-    if (isBitChordFormat) {
-      return res.json({ tracks: list });
+    if (wantsArray) {
+      return res.json(list);
     }
-    return res.json(list);
+    // { tracks: [...] } works natively in BOTH BitChord (AddonSearchResponse) and ArchiveTune (ModuleRuntime).
+    return res.json({ tracks: list });
   } catch (err) {
     console.error('[SEARCH] Exception:', err?.message || err);
     if (debug) return res.json({ query: q, error: 'Search failed' });
-    return res.json(isBitChordFormat ? { tracks: [] } : []);
+    return res.json(wantsArray ? [] : { tracks: [] });
   }
 });
 
@@ -1628,25 +1648,144 @@ function enqueueWarm(id, src = 'search') {
   pumpWarmQueue();
 }
 
-app.get(['/stream/:id', '/stream'], (req, res) => {
+function normalizeCodecName(rawCodec, audioQuality = '') {
+  const c = String(rawCodec || '').toLowerCase();
+  if (c.includes('flac')) return 'flac';
+  if (c.includes('alac')) return 'alac';
+  if (c.includes('ec-3') || c.includes('eac3')) return 'eac3-joc';
+  if (c.includes('opus')) return 'opus';
+  if (c.includes('mp4a') || c.includes('aac')) return 'aac';
+  if (c.includes('mp3')) return 'mp3';
+  if (/lossless/i.test(audioQuality)) return 'flac';
+  return 'aac';
+}
+
+app.get(['/stream/:id', '/stream'], async (req, res) => {
   const rawId = String(req.params.id || req.query.id || '').trim();
-  const quality = String(req.query.quality || 'lossless').trim();
+  const requestedQuality = String(req.query.quality || 'lossless').trim();
+  const forceProxy = req.query.mode === 'proxy';
+  const titleQuery = String(req.query.title || '').trim();
+  const artistQuery = String(req.query.artist || '').trim();
+  const durationSecQuery = Number(req.query.duration || req.query.durationSec || 0);
+
   if (!rawId) {
     return res.status(400).json({ error: 'Missing track id' });
   }
 
-  if (req.query.fresh === '1') warmQueue.length = 0;
-  enqueueWarm(rawId, String(req.query.src || 'search'));
-
   const host = req.get('host') || `${HOST}:${PORT}`;
-  const isLoopback = /^(127\.0\.0\.1|localhost)(:\d+)?$/i.test(host);
+  const isLoopback = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(host);
   const protocol = isLoopback ? 'http' : (req.headers['x-forwarded-proto'] || req.protocol || 'http');
-  const streamUrl = `${protocol}://${host}/play/${encodeURIComponent(rawId)}`;
+  const proxyUrl = `${protocol}://${host}/play/${encodeURIComponent(rawId)}`;
+
+  // Explicit proxy mode OR already cached on disk -> serve local /play/:id directly.
+  const cachedDisk = peekCachedDash(rawId);
+  if (forceProxy || cachedDisk) {
+    if (req.query.fresh === '1') warmQueue.length = 0;
+    if (!cachedDisk) enqueueWarm(rawId, String(req.query.src || 'stream'));
+    const isFlac = cachedDisk ? /flac/i.test(cachedDisk.format || '') : false;
+    return res.json({
+      url: proxyUrl,
+      streamUrl: proxyUrl,
+      id: rawId,
+      quality: cachedDisk?.audioQuality || requestedQuality,
+      audioQuality: cachedDisk?.audioQuality || requestedQuality,
+      format: cachedDisk?.ext === 'flac' ? 'flac' : 'mp4',
+      container: cachedDisk?.ext === 'flac' ? 'flac' : 'mp4',
+      codec: cachedDisk ? (isFlac ? 'flac' : 'aac') : undefined,
+      manifest: 'none',
+      streamType: 'progressive',
+      mimeType: cachedDisk?.mimeType || 'audio/mp4',
+      bitrate: cachedDisk?.bitrateKbps || undefined,
+      encrypted: false,
+      expiresInSeconds: 300
+    });
+  }
+
+  // Default: resolve Tidal DASH MPD directly for instant, ffmpeg-free playback
+  // in both BitChord (DashMediaSource) and ArchiveTune (ModuleRuntime).
+  const debugLog = [];
+  try {
+    const cachedMeta = ytMetaCache.get(rawId);
+    const searchTitle = titleQuery || cachedMeta?.title || '';
+    const searchArtist = artistQuery || cachedMeta?.artists?.[0] || cachedMeta?.artist || '';
+    const targetDuration = durationSecQuery || cachedMeta?.durationSec || 0;
+
+    let tidalId = /^\d+$/.test(rawId) ? rawId : null;
+    if (!tidalId) {
+      tidalId = await resolveTidalTrackId(searchTitle, searchArtist, targetDuration, rawId, debugLog, { prio: 'play' });
+    }
+
+    if (tidalId) {
+      let found = getCachedManifest(tidalId);
+      if (!found && !isManifestFailed(tidalId)) {
+        found = await fetchManifestSmart(tidalId, rawId, debugLog, 'play');
+        if (found) setCachedManifest(tidalId, found.streamInfo, found.meta);
+        else markManifestFailed(tidalId);
+      }
+
+      const mpdUri = found?.streamInfo?.mpdUri || found?.meta?.mpdUri;
+      if (mpdUri && /^https?:\/\//i.test(mpdUri)) {
+        const audioQuality = found?.meta?.audioQuality || 'LOSSLESS';
+        const rawCodec = found?.streamInfo?.codec || found?.meta?.codec || '';
+        const codec = normalizeCodecName(rawCodec, audioQuality);
+        const bitrate = found?.streamInfo?.bandwidth
+          ? Math.round(found.streamInfo.bandwidth / 1000)
+          : undefined;
+        const duration = Math.round(targetDuration || found?.streamInfo?.mpdDurationSec || 0) || undefined;
+        evt(`[${rawId}] /stream direct DASH (${audioQuality}, ${codec}) -> tidal:${tidalId}`);
+        return res.json({
+          url: mpdUri,
+          streamUrl: mpdUri,
+          id: rawId,
+          tidalId,
+          quality: audioQuality,
+          audioQuality,
+          streamQuality: `[Tidal] ${audioQuality}`,
+          format: 'dash',
+          manifest: 'dash',
+          streamType: 'dash',
+          mediaType: 'application/dash+xml',
+          mimeType: 'application/dash+xml',
+          codec,
+          codecs: rawCodec || codec,
+          bitrate,
+          duration,
+          encrypted: false,
+          expiresInSeconds: 300,
+          headers: {
+            'User-Agent': 'Mozilla/5.0',
+            'Referer': `${FRONTEND_URL}/`
+          }
+        });
+      }
+      if (!found) {
+        evt(`[${rawId}] /stream no manifest available for tidal:${tidalId}, returning 404`);
+        return res.status(404).json({ error: 'Stream unavailable', id: rawId, tidalId });
+      }
+      evt(`[${rawId}] /stream direct DASH unavailable for tidal:${tidalId}, falling back to /play proxy`);
+    } else {
+      evt(`[${rawId}] /stream tidalId unresolved, returning 404`);
+      return res.status(404).json({ error: 'Track not found on Tidal', id: rawId });
+    }
+  } catch (err) {
+    evt(`[${rawId}] /stream error (${err?.message || err}), falling back to /play proxy`);
+  }
+
+  // Fallback to local /play/:id proxy (raw fMP4 container served properly as audio/mp4).
+  if (req.query.fresh === '1') warmQueue.length = 0;
+  enqueueWarm(rawId, String(req.query.src || 'stream'));
   return res.json({
-    url: streamUrl,
-    streamUrl,
-    quality,
-    id: rawId
+    url: proxyUrl,
+    streamUrl: proxyUrl,
+    id: rawId,
+    quality: requestedQuality,
+    format: 'mp4',
+    container: 'mp4',
+    manifest: 'none',
+    streamType: 'progressive',
+    mimeType: 'audio/mp4',
+    encrypted: false,
+    expiresInSeconds: 300
   });
 });
 
